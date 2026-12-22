@@ -3153,6 +3153,14 @@ func (b *backend) MigrateInstance(inst instance.Instance, conn io.ReadWriteClose
 		return err
 	}
 
+	// A snapshot without block.type inherits its parent's format.
+	if contentType == drivers.ContentTypeBlock {
+		dbVol.Config, err = snapshotBlockFormatConfig(b, inst.Project().Name, inst.Name(), volType, dbVol.Config)
+		if err != nil {
+			return err
+		}
+	}
+
 	// Generate the effective root device volume for instance.
 	volStorageName := project.Instance(inst.Project().Name, inst.Name())
 	vol := b.GetVolume(volType, contentType, volStorageName, dbVol.Config)
@@ -4807,6 +4815,14 @@ func (b *backend) MountInstanceSnapshot(inst instance.Instance, op *operations.O
 
 	contentType := InstanceContentType(inst)
 
+	// A snapshot without block.type inherits its parent's format.
+	if contentType == drivers.ContentTypeBlock {
+		dbVol.Config, err = snapshotBlockFormatConfig(b, inst.Project().Name, inst.Name(), volType, dbVol.Config)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	// Generate the effective root device volume for instance.
 	volStorageName := project.Instance(inst.Project().Name, inst.Name())
 	vol := b.GetVolume(volType, contentType, volStorageName, dbVol.Config)
@@ -4855,6 +4871,14 @@ func (b *backend) UnmountInstanceSnapshot(inst instance.Instance, op *operations
 	dbVol, err := VolumeDBGet(b, inst.Project().Name, inst.Name(), volType)
 	if err != nil {
 		return err
+	}
+
+	// A snapshot without block.type inherits its parent's format.
+	if contentType == drivers.ContentTypeBlock {
+		dbVol.Config, err = snapshotBlockFormatConfig(b, inst.Project().Name, inst.Name(), volType, dbVol.Config)
+		if err != nil {
+			return err
+		}
 	}
 
 	// Generate the effective root device volume for instance.
@@ -8370,6 +8394,14 @@ func (b *backend) GenerateCustomVolumeBackupConfig(projectName string, volName s
 		return nil, fmt.Errorf("Unsupported volume type %q", vol.Type)
 	}
 
+	// A snapshot without block.type inherits its parent's format.
+	if vol.ContentType == string(drivers.ContentTypeBlock) {
+		vol.Config, err = snapshotBlockFormatConfig(b, projectName, volName, drivers.VolumeTypeCustom, vol.Config)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	config := &backupConfig.Config{
 		Volume: &vol.StorageVolume,
 	}
@@ -8419,6 +8451,14 @@ func (b *backend) GenerateInstanceBackupConfig(inst instance.Instance, snapshots
 	volume, err := VolumeDBGet(b, inst.Project().Name, inst.Name(), volType)
 	if err != nil {
 		return nil, err
+	}
+
+	// A snapshot without block.type inherits its parent's format.
+	if volType == drivers.VolumeTypeVM {
+		volume.Config, err = snapshotBlockFormatConfig(b, inst.Project().Name, inst.Name(), volType, volume.Config)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	config := &backupConfig.Config{

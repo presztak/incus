@@ -1465,6 +1465,14 @@ func InstanceDiskBlockSize(pool Pool, inst instance.Instance, op *operations.Ope
 		return -1, err
 	}
 
+	// A snapshot without block.type inherits its parent's format.
+	if volType == drivers.VolumeTypeVM {
+		dbVol.Config, err = snapshotBlockFormatConfig(pool, inst.Project().Name, inst.Name(), volType, dbVol.Config)
+		if err != nil {
+			return -1, err
+		}
+	}
+
 	vol := pool.GetVolume(volType, InstanceContentType(inst), project.Instance(inst.Project().Name, inst.Name()), dbVol.Config)
 
 	blockDiskSize, err := drivers.VolumeBlockSizeBytes(vol, mountInfo.DiskPath)
@@ -1553,6 +1561,12 @@ func CalculateVolumeSnapshotSize(projectName string, pool Pool, contentType driv
 	}
 
 	dbSnapVol, err := VolumeDBGet(pool, projectName, snapVolumeName, volumeType)
+	if err != nil {
+		return 0, err
+	}
+
+	// A snapshot without block.type inherits its parent's format.
+	dbSnapVol.Config, err = snapshotBlockFormatConfig(pool, projectName, snapVolumeName, volumeType, dbSnapVol.Config)
 	if err != nil {
 		return 0, err
 	}
@@ -2143,4 +2157,31 @@ func UnmountStaleSnapshots(pool Pool) error {
 	}
 
 	return nil
+}
+
+// snapshotBlockFormatConfig returns the config of volume record volName, with its parent's block.type if it's a snapshot record without one.
+func snapshotBlockFormatConfig(pool Pool, projectName string, volName string, volType drivers.VolumeType, config map[string]string) (map[string]string, error) {
+	if pool.Driver().Info().TargetFormat != drivers.BlockVolumeTypeQcow2 {
+		return config, nil
+	}
+
+	parentName, _, isSnapshot := api.GetParentAndSnapshotName(volName)
+	if !isSnapshot || config["block.type"] != "" {
+		return config, nil
+	}
+
+	// Snapshots received from pools of other drivers are stored without block.type.
+	parentVol, err := VolumeDBGet(pool, projectName, parentName, volType)
+	if err != nil {
+		return nil, err
+	}
+
+	if parentVol.Config["block.type"] == "" {
+		return config, nil
+	}
+
+	config = util.CloneMap(config)
+	config["block.type"] = parentVol.Config["block.type"]
+
+	return config, nil
 }
