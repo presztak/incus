@@ -15,6 +15,7 @@ import (
 	internalUtil "github.com/lxc/incus/v7/internal/util"
 	"github.com/lxc/incus/v7/shared/api"
 	"github.com/lxc/incus/v7/shared/subprocess"
+	"github.com/lxc/incus/v7/shared/util"
 )
 
 // Type of the block volume.
@@ -383,6 +384,14 @@ func Qcow2CreateConfigSnapshot(vol Volume, snapVol Volume, op *operations.Operat
 		_, snapName, _ := api.GetParentAndSnapshotName(snapVol.Name())
 		dstPath := filepath.Join(mountPath, fmt.Sprintf("%s-%s", Qcow2ConfigVolumeBase, snapName))
 		srcPath := filepath.Join(mountPath, Qcow2ConfigVolumeBase)
+
+		// Btrfs would put the snapshot inside the leftover of an interrupted operation.
+		if util.PathExists(dstPath) {
+			_, err := subprocess.RunCommand("btrfs", "subvolume", "delete", dstPath)
+			if err != nil {
+				return err
+			}
+		}
 
 		_, err := subprocess.RunCommand("btrfs", "subvolume", "snapshot", srcPath, dstPath)
 		if err != nil {

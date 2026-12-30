@@ -792,6 +792,8 @@ func genericVFSBackupUnpack(d Driver, sysOS *sys.OS, vol Volume, snapshots []str
 			return nil, nil, err
 		}
 
+		reverter.Add(func() { _ = d.DeleteVolumeSnapshot(snapVol, op) })
+
 		if vol.IsVMBlock() && vol.Config()["block.type"] == BlockVolumeTypeQcow2 {
 			fsParentVol := vol.NewVMBlockFilesystemVolume()
 			fsVol := snapVol.NewVMBlockFilesystemVolume()
@@ -800,8 +802,6 @@ func genericVFSBackupUnpack(d Driver, sysOS *sys.OS, vol Volume, snapshots []str
 				return nil, nil, err
 			}
 		}
-
-		reverter.Add(func() { _ = d.DeleteVolumeSnapshot(snapVol, op) })
 	}
 
 	err = d.MountVolume(vol, op)
@@ -984,6 +984,20 @@ func genericVFSCopyVolume(d Driver, initVolume func(vol Volume) (revert.Hook, er
 				reverter.Add(func() {
 					_ = d.DeleteVolumeSnapshot(snapVol, op)
 				})
+
+				// The config of a qcow2 VM is snapshotted on its own, before the next snapshot replaces it.
+				if vol.IsVMBlock() && IsQcow2Block(vol) {
+					fsVol := vol.NewVMBlockFilesystemVolume()
+					fsSnapVol := snapVol.NewVMBlockFilesystemVolume()
+
+					// The helper can fail after creating the config snapshot.
+					reverter.Add(func() { _ = Qcow2DeleteConfigSnapshot(fsVol, fsSnapVol, op) })
+
+					err = Qcow2CreateConfigSnapshot(fsVol, fsSnapVol, op)
+					if err != nil {
+						return err
+					}
+				}
 			}
 		}
 
