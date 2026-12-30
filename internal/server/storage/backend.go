@@ -3039,6 +3039,78 @@ func (b *backend) DeleteInstance(inst instance.Instance, op *operations.Operatio
 	return nil
 }
 
+// DeleteInstanceWithSnapshots removes an instance volume and its snapshots without merging qcow2 layers or touching dependent volumes.
+func (b *backend) DeleteInstanceWithSnapshots(inst instance.Instance, op *operations.Operation) error {
+	l := b.logger.AddContext(logger.Ctx{"project": inst.Project().Name, "instance": inst.Name()})
+	l.Debug("DeleteInstanceWithSnapshots started")
+	defer l.Debug("DeleteInstanceWithSnapshots finished")
+
+	volType, err := InstanceTypeToVolumeType(inst.Type())
+	if err != nil {
+		return err
+	}
+
+	volStorageName := project.Instance(inst.Project().Name, inst.Name())
+	vol := b.GetVolume(volType, InstanceContentType(inst), volStorageName, nil)
+
+	dbVolSnaps, err := VolumeDBSnapshotsGet(b, inst.Project().Name, inst.Name(), volType)
+	if err != nil {
+		return err
+	}
+
+	snapNames := make([]string, 0, len(dbVolSnaps))
+	for _, dbVolSnap := range dbVolSnaps {
+		_, snapName, _ := api.GetParentAndSnapshotName(dbVolSnap.Name)
+		snapNames = append(snapNames, snapName)
+	}
+
+	volExists, err := b.driver.HasVolume(vol)
+	if err != nil {
+		return err
+	}
+
+	// Snapshots received without a record yet are on storage only.
+	var storageSnapNames []string
+	if volExists {
+		storageSnapNames, err = b.driver.VolumeSnapshots(vol, op)
+		if err != nil {
+			return err
+		}
+	}
+
+	for _, snapName := range storageSnapNames {
+		if !slices.Contains(snapNames, snapName) {
+			snapNames = append(snapNames, snapName)
+		}
+	}
+
+	for _, snapName := range slices.Backward(snapNames) {
+		snapVol, err := vol.NewSnapshot(snapName)
+		if err != nil {
+			return err
+		}
+
+		volExists, err := b.driver.HasVolume(snapVol)
+		if err != nil {
+			return err
+		}
+
+		if volExists {
+			err = b.driver.DeleteVolumeSnapshot(snapVol, op)
+			if err != nil {
+				return fmt.Errorf("Error deleting storage volume snapshot %q: %w", snapName, err)
+			}
+		}
+
+		err = VolumeDBDelete(b, inst.Project().Name, drivers.GetSnapshotVolumeName(inst.Name(), snapName), volType)
+		if err != nil {
+			return err
+		}
+	}
+
+	return b.DeleteInstance(inst, op)
+}
+
 // UpdateInstance updates an instance volume's config.
 func (b *backend) UpdateInstance(inst instance.Instance, newDesc string, newConfig map[string]string, op *operations.Operation) error {
 	l := b.logger.AddContext(logger.Ctx{"project": inst.Project().Name, "instance": inst.Name(), "newDesc": newDesc, "newConfig": newConfig})

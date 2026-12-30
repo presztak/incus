@@ -157,6 +157,11 @@ func (b *mockBackend) DeleteInstance(inst instance.Instance, op *operations.Oper
 	return nil
 }
 
+// DeleteInstanceWithSnapshots removes an instance volume and its snapshots.
+func (b *mockBackend) DeleteInstanceWithSnapshots(inst instance.Instance, op *operations.Operation) error {
+	return nil
+}
+
 // UpdateInstance applies new config to an instance volume.
 func (b *mockBackend) UpdateInstance(inst instance.Instance, newDesc string, newConfig map[string]string, op *operations.Operation) error {
 	return nil
