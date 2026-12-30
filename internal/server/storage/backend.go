@@ -900,6 +900,25 @@ func (b *backend) CreateInstanceFromBackup(srcBackup backup.Info, srcData io.Rea
 		return nil, nil, err
 	}
 
+	// The backup holds the disk as raw data, so store it in the format its volume record gets on this pool.
+	if volType == drivers.VolumeTypeVM {
+		if b.driver.Info().TargetFormat == drivers.BlockVolumeTypeQcow2 {
+			formatVol := b.GetVolume(volType, contentType, volStorageName, volumeConfig)
+			err = b.driver.FillVolumeConfig(formatVol)
+			if err != nil {
+				return nil, nil, fmt.Errorf("Failed filling volume config: %w", err)
+			}
+
+			if volumeConfig == nil {
+				volumeConfig = map[string]string{}
+			}
+
+			volumeConfig["block.type"] = formatVol.Config()["block.type"]
+		} else {
+			delete(volumeConfig, "block.type")
+		}
+	}
+
 	vol := b.GetVolume(volType, contentType, volStorageName, volumeConfig)
 
 	importRevert := revert.New()
@@ -908,7 +927,7 @@ func (b *backend) CreateInstanceFromBackup(srcBackup backup.Info, srcData io.Rea
 	// Unpack the backup into the new storage volume(s).
 	var volPostHook drivers.VolumePostHook
 	var revertHook revert.Hook
-	if volumeConfig["block.type"] == drivers.BlockVolumeTypeQcow2 {
+	if drivers.IsQcow2Block(vol) {
 		volPostHook, revertHook, err = b.qcow2UnpackVolume(vol, srcBackup.Snapshots, srcData, backup.DefaultBackupPrefix, op)
 		if err != nil {
 			return nil, nil, err
@@ -9578,7 +9597,8 @@ func (b *backend) CreateCustomVolumeFromBackup(srcBackup backup.Info, srcData io
 	// Unpack the backup into the new storage volume(s).
 	var volPostHook drivers.VolumePostHook
 	var revertHook revert.Hook
-	if srcBackup.Config.Volume.Config["block.type"] == drivers.BlockVolumeTypeQcow2 {
+	// The record created above holds the format this pool stores the volume in.
+	if drivers.IsQcow2Block(vol) {
 		volPostHook, revertHook, err = b.qcow2UnpackVolume(vol, srcBackup.Snapshots, srcData, basePrefix, op)
 		if err != nil {
 			return err
