@@ -7621,18 +7621,13 @@ func (d *lxc) MigrateReceive(args instance.MigrateReceiveArgs) error {
 		isRemoteClusterMove := clusterMove && pool.Driver().Info().Remote
 
 		// Only delete all instance volumes on error if the pool volume creation has succeeded to
-		// avoid deleting an existing conflicting volume.
-		if !volTargetArgs.Refresh && !isRemoteClusterMove {
+		// avoid deleting an existing conflicting volume, or the shared one of a same-pool cluster move.
+		if !volTargetArgs.Refresh && (!isRemoteClusterMove || storageMove) {
 			reverter.Add(func() {
-				snapshots, _ := d.Snapshots()
-				snapshotCount := len(snapshots)
-				for k := range snapshots {
-					// Delete the snapshots in reverse order.
-					k = snapshotCount - 1 - k
-					_ = pool.DeleteInstanceSnapshot(snapshots[k], true, nil)
+				err := pool.DeleteInstanceWithSnapshots(d, d.op)
+				if err != nil {
+					d.logger.Warn("Failed deleting the received instance volume", logger.Ctx{"err": err})
 				}
-
-				_ = pool.DeleteInstance(d, nil)
 			})
 		}
 

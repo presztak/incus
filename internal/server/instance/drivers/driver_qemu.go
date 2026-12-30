@@ -13358,8 +13358,11 @@ func (d *qemu) MigrateReceive(args instance.MigrateReceiveArgs) error {
 		isRemoteClusterMove := clusterMove && poolInfo.Remote
 		reverter.Add(func() {
 			// Delete the instance unless it is refreshed in place or moved within the same cluster on a shared pool.
-			if !volTargetArgs.Refresh && ((!isRemoteClusterMove && !storageMove) || storageMove) {
-				_ = pool.DeleteInstance(d, d.op)
+			if !volTargetArgs.Refresh && (!isRemoteClusterMove || storageMove) {
+				err := pool.DeleteInstanceWithSnapshots(d, d.op)
+				if err != nil {
+					d.logger.Warn("Failed deleting the received instance volume", logger.Ctx{"err": err})
+				}
 			}
 		})
 
@@ -13435,22 +13438,6 @@ func (d *qemu) MigrateReceive(args instance.MigrateReceiveArgs) error {
 					reverter.Add(func() { _, _ = diskPool.Driver().UnmountVolume(vol, false, nil) })
 				}
 			}
-		}
-
-		// Only delete all instance volumes on error if the pool volume creation has succeeded to
-		// avoid deleting an existing conflicting volume.
-		if !volTargetArgs.Refresh && !isRemoteClusterMove {
-			reverter.Add(func() {
-				snapshots, _ := d.Snapshots()
-				snapshotCount := len(snapshots)
-				for k := range snapshots {
-					// Delete the snapshots in reverse order.
-					k = snapshotCount - 1 - k
-					_ = pool.DeleteInstanceSnapshot(snapshots[k], true, nil)
-				}
-
-				_ = pool.DeleteInstance(d, nil)
-			})
 		}
 
 		if args.ClusterMoveSourceName != d.name {
